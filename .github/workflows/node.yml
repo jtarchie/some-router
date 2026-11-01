@@ -9,29 +9,32 @@ jobs:
 
     strategy:
       matrix:
-        node-version: [20.x]
+        node-version: [22.x, 24.x, 26.x]
 
     steps:
-    - uses: actions/checkout@v3
-    - uses: denoland/setup-deno@v1
-    - uses: actions/setup-python@v4
+    - uses: actions/checkout@v5
+    - uses: denoland/setup-deno@v2
+    - uses: actions/setup-python@v6
       with:
         cache: 'pip'
     - name: node ${{ matrix.node-version }}
-      uses: actions/setup-node@v3
+      uses: actions/setup-node@v5
       with:
         node-version: ${{ matrix.node-version }}
         cache: 'yarn'
     - name: Tests
       run: |
-        yarn install
+        yarn install --frozen-lockfile
         yarn run test
+    - name: Build
+      run: |
+        yarn build
     - name: Benchmark
       run: |
         yarn bench
     - name: byexample installation
       run: |
-        pip install byexample
+        pip install -r requirements.txt
     - name: byexample
       run: |
-        byexample -l javascript README.md
+        byexample -l javascript -x-shebang 'javascript:%e node %a' README.md

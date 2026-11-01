@@ -7,7 +7,41 @@ class PathRoute {
     // capture names/indexes when regex has no named groups; else use .groups
     public names: Array<string> | undefined,
     public indexes: Array<number>,
+    // set when every capture is a param/splat: literals around the captures, matched
+    // by matchLiterals() instead of the regex
+    public literals: Array<string> | undefined,
   ) {}
+}
+
+// capture end positions from the last matchLiterals() call
+const ends: Array<number> = [];
+
+// same result as /^L0([\s\S]+)L1([\s\S]+)...Ln$/ (greedy, backtracking)
+// without exec()
+function matchLiterals(
+  path: string,
+  literals: Array<string>,
+  k: number,
+  pos: number,
+): boolean {
+  const next = literals[k + 1];
+  if (k + 2 === literals.length) {
+    const end = path.length - next.length;
+    if (end <= pos || !path.endsWith(next)) return false;
+    ends[k] = end;
+    return true;
+  }
+
+  for (let end = path.length - next.length; end > pos; end--) {
+    if (
+      path.startsWith(next, end) &&
+      matchLiterals(path, literals, k + 1, end + next.length)
+    ) {
+      ends[k] = end;
+      return true;
+    }
+  }
+  return false;
 }
 
 // number of capturing groups in a regex source
@@ -25,7 +59,7 @@ interface ResultRoute {
 class PathRouter {
   routes: Array<PathRoute> = [];
   // routes bucketed by path.charCodeAt(1); `fallback` for unknown chars
-  byChar: Map<number, Array<PathRoute>> = new Map();
+  byChar: Array<Array<PathRoute> | undefined> = [];
   fallback: Array<PathRoute> = [];
   dirty = false;
   staticMatchers: mapStaticMatchers = new Map();
@@ -35,6 +69,8 @@ class PathRouter {
     const plain = [];
     const names: Array<string> = [];
     const indexes: Array<number> = [];
+    const literals = [""];
+    let simple = true;
     let groupCount = 0;
     let useGroups = false;
     let prefix: string | undefined;
@@ -62,6 +98,7 @@ class PathRouter {
         plain.push(escaped);
         minLength += i - startingPos;
         prefix ??= literal;
+        literals[literals.length - 1] = literal;
       }
       prefix ??= "";
 
@@ -69,7 +106,8 @@ class PathRouter {
         case ":": {
           startingPos = ++i;
           for (; i < path.length && /\w/.test(path[i]); i++);
-          capture(path.slice(startingPos, i), ".+");
+          capture(path.slice(startingPos, i), "[\\s\\S]+");
+          literals.push("");
           minLength++;
           isStatic = false;
           break;
@@ -78,11 +116,12 @@ class PathRouter {
           startingPos = ++i;
           for (; i < path.length && /\w/.test(path[i]); i++);
           if (startingPos < i) {
-            capture(path.slice(startingPos, i), ".+");
+            capture(path.slice(startingPos, i), "[\\s\\S]+");
           } else {
-            capture(`splat${splatCount}`, ".+");
+            capture(`splat${splatCount}`, "[\\s\\S]+");
             splatCount++;
           }
+          literals.push("");
           minLength++;
           isStatic = false;
           break;
@@ -105,6 +144,7 @@ class PathRouter {
 
           if (count === 0) {
             const source = path.slice(startingPos, i);
+            simple = false;
             const named = /^\(\?<([^=!][^>]*)>/.exec(source);
             if (named) {
               capture(named[1], source.slice(named[0].length, -1));
@@ -120,6 +160,7 @@ class PathRouter {
             minLength++; // take a guess
             isStatic = false;
           } else {
+            simple = false;
             parts.push("\\(");
             plain.push("\\(");
           }
@@ -139,6 +180,7 @@ class PathRouter {
       new RegExp(`^${(useGroups ? parts : plain).join("")}$`),
       useGroups ? undefined : names,
       indexes,
+      simple && !useGroups ? literals : undefined,
     );
 
     if (isStatic) {
@@ -155,18 +197,13 @@ class PathRouter {
     this.dirty = false;
     this.routes.sort((a, b) => b.minLength - a.minLength);
     this.fallback = this.routes.filter((r) => r.prefix.length < 2);
-    this.byChar = new Map();
+    this.byChar = [];
     for (const route of this.routes) {
       if (route.prefix.length < 2) continue;
       const code = route.prefix.charCodeAt(1);
-      if (!this.byChar.has(code)) {
-        this.byChar.set(
-          code,
-          this.routes.filter((r) =>
-            r.prefix.length < 2 || r.prefix.charCodeAt(1) === code
-          ),
-        );
-      }
+      this.byChar[code] ??= this.routes.filter((r) =>
+        r.prefix.length < 2 || r.prefix.charCodeAt(1) === code
+      );
     }
   }
 
@@ -180,12 +217,25 @@ class PathRouter {
     }
 
     if (this.dirty) this.compile();
-    const matchers = this.byChar.get(path.charCodeAt(1)) || this.fallback;
+    const matchers = this.byChar[path.charCodeAt(1)] || this.fallback;
     for (let i = 0; i < matchers.length; i++) {
       const matcher = matchers[i];
       if (
         path.length < matcher.minLength || !path.startsWith(matcher.prefix)
       ) continue;
+
+      const literals = matcher.literals;
+      if (literals) {
+        if (!matchLiterals(path, literals, 0, literals[0].length)) continue;
+        const names = matcher.names!;
+        const params: { [key: string]: string } = {};
+        let start = literals[0].length;
+        for (let j = 0; j < names.length; j++) {
+          params[names[j]] = path.slice(start, ends[j]);
+          start = ends[j] + literals[j + 1].length;
+        }
+        return { params, callback: matcher.callback };
+      }
 
       const matches = matcher.regex.exec(path);
       if (matches) {
@@ -217,7 +267,7 @@ class MethodRouter {
   find(method: string, path: string): ResultRoute {
     const pathRouter = this.routes.get(method);
     if (pathRouter) {
-      if (path[0] !== "/") {
+      if (path.charCodeAt(0) !== 47) {
         path = "/" + path;
       }
       const result = pathRouter.find(path);

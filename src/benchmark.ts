@@ -22,158 +22,66 @@ function noop() {}
 
 function createSomeRouter() {
   const router = new MethodRouter();
-
-  routes.forEach(function (route) {
-    router.on(route.method, route.url, noop);
-  });
-
+  routes.forEach((route) => router.on(route.method, route.url, noop));
   return router;
 }
 
 function createFindMyWay() {
   const router = Router();
-
-  routes.forEach(function (route) {
-    router.on(route.method as HTTPMethod, route.url, noop);
-  });
-
+  routes.forEach((route) =>
+    router.on(route.method as HTTPMethod, route.url, noop)
+  );
   return router;
 }
 
 function createIttyRouter() {
   const router = IttyRouter();
-
-  routes.forEach(function (route) {
-    const method = route.method.toLowerCase();
-    if (method === "get") {
-      router.get(route.url, noop);
-    } else if (method === "post") {
-      router.post(route.url, noop);
-    }
-    // Add other methods as needed
-  });
-
+  // itty keeps scanning routes until a handler returns non-null
+  routes.forEach((route) => router.all(route.url, () => true));
   return router;
 }
 
-const router1 = createSomeRouter();
-const router2 = createFindMyWay();
-const router3 = createIttyRouter();
+const someRouter = createSomeRouter();
+const findMyWay = createFindMyWay();
+const itty = createIttyRouter();
 
-// Mock request function to test itty-router
-function createMockRequest(method: string, path: string) {
-  return new Request(`https://example.com${path}`, { method });
+const cases = {
+  "short static": "/user",
+  "static with some radix": "/user/comments",
+  "dynamic route": "/user/lookup/username/john",
+  "mixed static dynamic": "/event/abcd1234/comments",
+  "long static": "/very/deeply/nested/route/hello/there",
+  "wildcard": "/static/index.html",
+};
+
+// itty only routes Request objects; build them outside the timed loop
+const requests = Object.fromEntries(
+  Object.entries(cases).map((
+    [name, path],
+  ) => [name, new Request(`https://example.com${path}`)]),
+);
+
+async function main() {
+  await b.suite(
+    "setting routes",
+    b.add("some-router", () => createSomeRouter()),
+    b.add("find-my-way", () => createFindMyWay()),
+    b.add("itty-router", () => createIttyRouter()),
+    b.cycle(),
+    b.complete(),
+  );
+
+  for (const [name, path] of Object.entries(cases)) {
+    const request = requests[name];
+    await b.suite(
+      name,
+      b.add("some-router", () => someRouter.find("GET", path)),
+      b.add("find-my-way", () => findMyWay.find("GET", path)),
+      b.add("itty-router", () => itty.fetch(request)),
+      b.cycle(),
+      b.complete(),
+    );
+  }
 }
 
-b.suite(
-  "some-router routes",
-  b.add("setting routes", function () {
-    const _ = createSomeRouter();
-  }),
-  b.add("short static", function () {
-    const _ = router1.find("GET", "/user");
-  }),
-  b.add("static with some radix", function () {
-    const _ = router1.find("GET", "/user/comments");
-  }),
-  b.add("dynamic route", function () {
-    const _ = router1.find("GET", "/user/lookup/username/john");
-  }),
-  b.add("mixed static dynamic", function () {
-    const _ = router1.find("GET", "/event/abcd1234/comments");
-  }),
-  b.add("long static", function () {
-    const _ = router1.find("GET", "/very/deeply/nested/route/hello/there");
-  }),
-  b.add("wildcard", function () {
-    const _ = router1.find("GET", "/static/index.html");
-  }),
-  b.add("all together", function () {
-    let _ = router1.find("GET", "/user");
-    _ = router1.find("GET", "/user/comments");
-    _ = router1.find("GET", "/user/lookup/username/john");
-    _ = router1.find("GET", "/event/abcd1234/comments");
-    _ = router1.find("GET", "/very/deeply/nested/route/hello/there");
-    _ = router1.find("GET", "/static/index.html");
-  }),
-  b.cycle(),
-  b.complete(),
-);
-
-b.suite(
-  "find-my-way routes",
-  b.add("setting routes", function () {
-    const _ = createFindMyWay();
-  }),
-  b.add("short static", function () {
-    const _ = router2.find("GET", "/user");
-  }),
-  b.add("static with some radix", function () {
-    const _ = router2.find("GET", "/user/comments");
-  }),
-  b.add("dynamic route", function () {
-    const _ = router2.find("GET", "/user/lookup/username/john");
-  }),
-  b.add("mixed static dynamic", function () {
-    const _ = router2.find("GET", "/event/abcd1234/comments");
-  }),
-  b.add("long static", function () {
-    const _ = router2.find("GET", "/very/deeply/nested/route/hello/there");
-  }),
-  b.add("wildcard", function () {
-    const _ = router2.find("GET", "/static/index.html");
-  }),
-  b.add("all together", function () {
-    let _ = router2.find("GET", "/user");
-    _ = router2.find("GET", "/user/comments");
-    _ = router2.find("GET", "/user/lookup/username/john");
-    _ = router2.find("GET", "/event/abcd1234/comments");
-    _ = router2.find("GET", "/very/deeply/nested/route/hello/there");
-    _ = router2.find("GET", "/static/index.html");
-  }),
-  b.cycle(),
-  b.complete(),
-);
-
-b.suite(
-  "itty-router routes",
-  b.add("setting routes", function () {
-    const _ = createIttyRouter();
-  }),
-  b.add("short static", function () {
-    const _ = router3.handle(createMockRequest("GET", "/user"));
-  }),
-  b.add("static with some radix", function () {
-    const _ = router3.handle(createMockRequest("GET", "/user/comments"));
-  }),
-  b.add("dynamic route", function () {
-    const _ = router3.handle(
-      createMockRequest("GET", "/user/lookup/username/john"),
-    );
-  }),
-  b.add("mixed static dynamic", function () {
-    const _ = router3.handle(
-      createMockRequest("GET", "/event/abcd1234/comments"),
-    );
-  }),
-  b.add("long static", function () {
-    const _ = router3.handle(
-      createMockRequest("GET", "/very/deeply/nested/route/hello/there"),
-    );
-  }),
-  b.add("wildcard", function () {
-    const _ = router3.handle(createMockRequest("GET", "/static/index.html"));
-  }),
-  b.add("all together", function () {
-    let _ = router3.handle(createMockRequest("GET", "/user"));
-    _ = router3.handle(createMockRequest("GET", "/user/comments"));
-    _ = router3.handle(createMockRequest("GET", "/user/lookup/username/john"));
-    _ = router3.handle(createMockRequest("GET", "/event/abcd1234/comments"));
-    _ = router3.handle(
-      createMockRequest("GET", "/very/deeply/nested/route/hello/there"),
-    );
-    _ = router3.handle(createMockRequest("GET", "/static/index.html"));
-  }),
-  b.cycle(),
-  b.complete(),
-);
+main();

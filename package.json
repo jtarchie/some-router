@@ -13,41 +13,25 @@
   ],
   "license": "MIT",
   "devDependencies": {
-    "@swc/core": "^1.13.5",
-    "@swc/jest": "^0.2.39",
-    "@types/benchmark": "^2.1.5",
-    "@types/express": "^5.0.3",
-    "@types/jest": "^30.0.0",
+    "@types/express": "^5.0.6",
+    "@types/node": "^26.6.6",
     "benny": "^3.7.1",
-    "express": "^5.1.0",
-    "find-my-way": "^9.3.0",
-    "itty-router": "^5.0.22",
-    "regenerator-runtime": "^0.14.1",
-    "supertest": "^7.1.4",
-    "ts-node": "^10.9.2",
-    "typescript": "^5.9.2",
-    "vitest": "^3.2.4"
+    "express": "^5.3.0",
+    "find-my-way": "^9.10.0",
+    "itty-router": "^5.0.24",
+    "supertest": "^7.3.1",
+    "tsx": "^4.23.15",
+    "typescript": "^7.0.2",
+    "vite": "^8.3.5",
+    "vitest": "^5.0.5"
   },
   "scripts": {
-    "bench": "ts-node src/benchmark.ts",
+    "bench": "tsx src/benchmark.ts",
     "build": "npx tsc --emitDeclarationOnly && npx esbuild src/index.ts --bundle --minify --sourcemap --platform=neutral --target=es2020 --outfile=dist/index.js",
     "fmt": "deno fmt src/ *.md *.json",
     "lint": "deno lint --rules-exclude=ban-types src/",
     "prepublishOnly": "yarn build",
     "test": "yarn run lint && yarn run fmt && npx vitest"
-  },
-  "jest": {
-    "transform": {
-      "^.+\\.(t|j)sx?$": [
-        "@swc/jest",
-        {
-          "jsc": {
-            "target": "es5"
-          },
-          "sourceMaps": true
-        }
-      ]
-    }
   },
   "packageManager": "yarn@1.22.22+sha512.a6b2f7906b721bba3d67d4aff083df04dad64c399707841b7acf00f6b133b7ac24255f2652fa22ae3534329dc6180534e98d17432037ff6fd140556e2bb3137e"
 }

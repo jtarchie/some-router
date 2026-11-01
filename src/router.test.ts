@@ -99,6 +99,29 @@ describe("a router", () => {
       expect(params).toEqual({ a: "zoo/woo", b: "bar/baz" });
     });
 
+    it("backtracks greedy params like a regex", () => {
+      const router = new MethodRouter();
+      router.on("GET", "/:a/x/:b/x/:c", () => "named");
+
+      const { params } = router.find("GET", "/1/x/2/x/3/x/4");
+      expect(params).toEqual({ a: "1/x/2", b: "3", c: "4" });
+    });
+
+    it("lets params match any character", () => {
+      const router = new MethodRouter();
+      router.on("GET", "/:a/:b", () => "named");
+      router.on("GET", "/r/(\\d+)/:c", () => "regex");
+
+      expect(router.find("GET", "/x\ny/ ").params).toEqual({
+        a: "x\ny",
+        b: " ",
+      });
+      expect(router.find("GET", "/r/1/\r").params).toEqual({
+        regex0: "1",
+        c: "\r",
+      });
+    });
+
     it("supports splats and params", () => {
       const router = new MethodRouter();
       router.on("GET", "/books/*section/:title", () => "named");
