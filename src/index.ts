@@ -2,14 +2,18 @@ class PathRoute {
   constructor(
     public callback: Function,
     public minLength: number,
-    public path: string,
+    public prefix: string,
     public regex: RegExp,
-    public regexCount: number,
-    public splatCount: number,
+    // capture names/indexes when regex has no named groups; else use .groups
+    public names: Array<string> | undefined,
+    public indexes: Array<number>,
   ) {}
 }
 
-type mapMatchByMinPrefix = Map<string, Array<PathRoute>>;
+// number of capturing groups in a regex source
+const countGroups = (source: string) =>
+  new RegExp(source + "|").exec("")!.length - 1;
+const namedGroup = /\(\?<(?![=!])/;
 
 type mapStaticMatchers = Map<string, PathRoute>;
 
@@ -20,37 +24,52 @@ interface ResultRoute {
 
 class PathRouter {
   routes: Array<PathRoute> = [];
-  matcherByMinPrefix: mapMatchByMinPrefix = new Map();
+  // routes bucketed by path.charCodeAt(1); `fallback` for unknown chars
+  byChar: Map<number, Array<PathRoute>> = new Map();
+  fallback: Array<PathRoute> = [];
+  dirty = false;
   staticMatchers: mapStaticMatchers = new Map();
-  minPrefixLength = Infinity;
 
   on(path: string, callback: Function) {
     const parts = [];
-    let minPrefixLength = 0;
+    const plain = [];
+    const names: Array<string> = [];
+    const indexes: Array<number> = [];
+    let groupCount = 0;
+    let useGroups = false;
+    let prefix: string | undefined;
     let splatCount = 0;
     let regexCount = 0;
     let minLength = 0;
     let isStatic = true;
 
+    const capture = (name: string, source: string) => {
+      parts.push(`(?<${name}>${source})`);
+      plain.push(`(${source})`);
+      names.push(name);
+      indexes.push(++groupCount);
+      groupCount += countGroups(source);
+      useGroups ||= namedGroup.test(source);
+    };
+
     for (let i = 0; i < path.length;) {
       let startingPos = i;
       for (; i < path.length && !/[:*(]/.test(path[i]); i++);
       if (startingPos < i) {
-        parts.push(
-          path.slice(startingPos, i).replace(/[.*+?^${}()|[\]\\]/g, "\\$&"),
-        );
+        const literal = path.slice(startingPos, i);
+        const escaped = literal.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+        parts.push(escaped);
+        plain.push(escaped);
         minLength += i - startingPos;
-
-        if (minPrefixLength === 0) {
-          minPrefixLength = i - startingPos;
-        }
+        prefix ??= literal;
       }
+      prefix ??= "";
 
       switch (path[i]) {
         case ":": {
           startingPos = ++i;
           for (; i < path.length && /\w/.test(path[i]); i++);
-          parts.push(`(?<${path.slice(startingPos, i)}>.+)`);
+          capture(path.slice(startingPos, i), ".+");
           minLength++;
           isStatic = false;
           break;
@@ -59,9 +78,9 @@ class PathRouter {
           startingPos = ++i;
           for (; i < path.length && /\w/.test(path[i]); i++);
           if (startingPos < i) {
-            parts.push(`(?<${path.slice(startingPos, i)}>.+)`);
+            capture(path.slice(startingPos, i), ".+");
           } else {
-            parts.push(`(?<splat${splatCount}>.+)`);
+            capture(`splat${splatCount}`, ".+");
             splatCount++;
           }
           minLength++;
@@ -85,12 +104,16 @@ class PathRouter {
           }
 
           if (count === 0) {
-            if (path.slice(startingPos).startsWith("(?<")) {
-              parts.push(path.slice(startingPos, i));
+            const source = path.slice(startingPos, i);
+            const named = /^\(\?<([^=!][^>]*)>/.exec(source);
+            if (named) {
+              capture(named[1], source.slice(named[0].length, -1));
+            } else if (source.startsWith("(?<")) {
+              parts.push(source);
+              plain.push(source);
+              groupCount += countGroups(source);
             } else {
-              parts.push(
-                `(?<regex${regexCount}>` + path.slice(startingPos, i) + ")",
-              );
+              capture(`regex${regexCount}`, source);
               regexCount++;
             }
 
@@ -98,20 +121,24 @@ class PathRouter {
             isStatic = false;
           } else {
             parts.push("\\(");
+            plain.push("\\(");
           }
           break;
         }
       }
     }
 
-    const matcher = parts.join("");
+    // duplicate/invalid names must throw like the named-group regex always
+    // did; `__proto__` can't be assigned onto a plain {} params object
+    useGroups ||= new Set(names).size !== names.length ||
+      names.some((n) => !/^[A-Za-z_$][\w$]*$/.test(n) || n === "__proto__");
     const route = new PathRoute(
       callback,
       minLength,
-      path,
-      new RegExp(`^${matcher}$`),
-      regexCount,
-      splatCount,
+      prefix ?? "",
+      new RegExp(`^${(useGroups ? parts : plain).join("")}$`),
+      useGroups ? undefined : names,
+      indexes,
     );
 
     if (isStatic) {
@@ -120,20 +147,27 @@ class PathRouter {
     }
 
     this.routes.push(route);
+    this.dirty = true;
+  }
+
+  // deferred to first find() so on() stays O(1)
+  compile() {
+    this.dirty = false;
     this.routes.sort((a, b) => b.minLength - a.minLength);
-
-    if (this.minPrefixLength > minPrefixLength) {
-      this.minPrefixLength = minPrefixLength;
+    this.fallback = this.routes.filter((r) => r.prefix.length < 2);
+    this.byChar = new Map();
+    for (const route of this.routes) {
+      if (route.prefix.length < 2) continue;
+      const code = route.prefix.charCodeAt(1);
+      if (!this.byChar.has(code)) {
+        this.byChar.set(
+          code,
+          this.routes.filter((r) =>
+            r.prefix.length < 2 || r.prefix.charCodeAt(1) === code
+          ),
+        );
+      }
     }
-
-    this.matcherByMinPrefix = new Map();
-
-    this.routes.forEach((route) => {
-      const prefix = route.path.slice(0, this.minPrefixLength);
-      const routes = this.matcherByMinPrefix.get(prefix) || [];
-      routes.push(route);
-      this.matcherByMinPrefix.set(prefix, routes);
-    });
   }
 
   find(path: string): ResultRoute | undefined {
@@ -145,20 +179,25 @@ class PathRouter {
       };
     }
 
-    const prefix = path.substring(0, this.minPrefixLength);
-    const matchers = this.matcherByMinPrefix.get(prefix);
-    if (matchers) {
-      for (let i = 0; i < matchers.length; i++) {
-        const matcher = matchers[i];
-        if (path.length < matcher.minLength) continue;
+    if (this.dirty) this.compile();
+    const matchers = this.byChar.get(path.charCodeAt(1)) || this.fallback;
+    for (let i = 0; i < matchers.length; i++) {
+      const matcher = matchers[i];
+      if (
+        path.length < matcher.minLength || !path.startsWith(matcher.prefix)
+      ) continue;
 
-        const matches = matcher.regex.exec(path);
-        if (matches) {
-          return {
-            params: matches.groups || {},
-            callback: matcher.callback,
-          };
+      const matches = matcher.regex.exec(path);
+      if (matches) {
+        const names = matcher.names;
+        if (!names) {
+          return { params: matches.groups || {}, callback: matcher.callback };
         }
+        const params: { [key: string]: string } = {};
+        for (let j = 0; j < names.length; j++) {
+          params[names[j]] = matches[matcher.indexes[j]];
+        }
+        return { params, callback: matcher.callback };
       }
     }
   }

@@ -253,6 +253,70 @@ describe("a router", () => {
         regex1: "doe",
       });
     });
+
+    it("maps params after regexes with inner groups", () => {
+      const router = new MethodRouter();
+      router.on("GET", `/d/((a)|b)/(?<k>(\\w))/:x`, () => "regex");
+
+      const { params } = router.find("GET", "/d/a/z/y");
+      expect(params).toEqual({ regex0: "a", k: "z", x: "y" });
+    });
+
+    it("supports nested named groups", () => {
+      const router = new MethodRouter();
+      router.on("GET", `/g/(?<o>(?<i>z))`, () => "regex");
+
+      const { params } = router.find("GET", "/g/z");
+      expect(params).toEqual({ o: "z", i: "z" });
+    });
+  });
+
+  describe("compiling routes", () => {
+    it("matches routes added after a find", () => {
+      const router = new MethodRouter();
+      router.on("GET", "/:x", () => "short");
+      expect(router.find("GET", "/a/b").callback!()).toEqual("short");
+
+      router.on("GET", "/a/:y", () => "long");
+      const { callback, params } = router.find("GET", "/a/b");
+      expect(callback!()).toEqual("long");
+      expect(params).toEqual({ y: "b" });
+    });
+
+    it("mixes leading-dynamic routes with prefixed routes", () => {
+      const router = new MethodRouter();
+      router.on("GET", "/:all", () => "all");
+      router.on("GET", "/(\\d+)", () => "digits");
+      router.on("GET", "/zoo/:animal", () => "zoo");
+
+      expect(router.find("GET", "/zoo/cat").callback!()).toEqual("zoo");
+      expect(router.find("GET", "/zebra").callback!()).toEqual("all");
+      expect(router.find("GET", "/q").callback!()).toEqual("all");
+    });
+
+    it("misses when no route matches", () => {
+      const router = new MethodRouter();
+      router.on("GET", "/zoo/:animal", () => "zoo");
+
+      expect(router.find("GET", "/zoo/").callback).toBeUndefined();
+      expect(router.find("GET", "/").callback).toBeUndefined();
+      expect(router.find("GET", "/nope").callback).toBeUndefined();
+    });
+
+    it("throws on duplicate or invalid param names", () => {
+      const router = new MethodRouter();
+      expect(() => router.on("GET", "/:a/:a", () => {})).toThrow();
+      expect(() => router.on("GET", "/:1", () => {})).toThrow();
+      expect(() => router.on("GET", "/x/:", () => {})).toThrow();
+    });
+
+    it("keeps a __proto__ param", () => {
+      const router = new MethodRouter();
+      router.on("GET", "/p/:__proto__", () => {});
+
+      const { params } = router.find("GET", "/p/x");
+      expect(Object.keys(params)).toEqual(["__proto__"]);
+    });
   });
 
   describe("with all supported HTTP methods", () => {
